@@ -227,6 +227,43 @@ var _ = Describe("ScaledObjectController", func() {
 	})
 
 	Describe("functional tests", func() {
+		It("keeps pod and container resource metrics alongside the composite metric", func() {
+			const name = "composite-resources"
+			deployment := generateDeployment(name)
+			deployment.Spec.Template.Spec.Containers[0].Resources.Requests = corev1.ResourceList{
+				corev1.ResourceCPU:    resource.MustParse("100m"),
+				corev1.ResourceMemory: resource.MustParse("128Mi"),
+			}
+			Expect(k8sClient.Create(ctx, deployment)).To(Succeed())
+
+			so := generateScaledObjectWithHPAName(name, name, name)
+			so.Spec.Triggers[0].Name = "schedule"
+			so.Spec.Advanced.ScalingModifiers = kedav1alpha1.ScalingModifiers{Formula: "schedule", Target: "1"}
+			so.Spec.Triggers = append(so.Spec.Triggers,
+				kedav1alpha1.ScaleTriggers{
+					Type:       "cpu",
+					MetricType: autoscalingv2.UtilizationMetricType,
+					Metadata:   map[string]string{"containerName": name, "value": "80"},
+				},
+				kedav1alpha1.ScaleTriggers{
+					Type:       "memory",
+					MetricType: autoscalingv2.UtilizationMetricType,
+					Metadata:   map[string]string{"value": "70"},
+				},
+			)
+			Expect(k8sClient.Create(ctx, so)).To(Succeed())
+
+			hpa := &autoscalingv2.HorizontalPodAutoscaler{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: so.Namespace}, hpa)
+			}).Should(Succeed())
+			Expect(hpa.Spec.Metrics).To(ConsistOf(
+				HaveField("ContainerResource.Container", name),
+				HaveField("Resource.Name", corev1.ResourceMemory),
+				HaveField("External.Metric.Name", kedav1alpha1.CompositeMetricName),
+			))
+		})
+
 		It("cleans up a deleted trigger from the HPA", func() {
 			// Create the scaling target.
 			err := k8sClient.Create(context.Background(), generateDeployment("clean-up"))
