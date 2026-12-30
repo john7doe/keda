@@ -375,7 +375,7 @@ func (r *ScaledObjectReconciler) getScaledObjectMetricSpecs(ctx context.Context,
 			finalHpaSpecs := []autoscalingv2.MetricSpec{}
 			// keep resource specs
 			for _, rm := range metricSpecs {
-				if rm.Resource != nil {
+				if rm.Resource != nil || rm.ContainerResource != nil {
 					finalHpaSpecs = append(finalHpaSpecs, rm)
 				}
 			}
